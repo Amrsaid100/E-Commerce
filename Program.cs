@@ -249,9 +249,7 @@ namespace E_Commerce
             }
             else
             {
-                app.Services.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger("PaymobConfigValidator")
-                    .LogWarning("Paymob integration is disabled (Paymob:Enabled=false).");
+                Console.WriteLine("Paymob integration is disabled (Paymob:Enabled=false).");
             }
 
             // IMPORTANT:
