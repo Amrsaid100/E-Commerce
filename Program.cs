@@ -36,6 +36,8 @@ namespace E_Commerce
         public static async Task Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
+            builder.Logging.ClearProviders();
+            builder.Logging.AddConsole();
 
             // Controllers
             builder.Services.AddControllers().AddJsonOptions(options => {
