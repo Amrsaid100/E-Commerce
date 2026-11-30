@@ -371,3 +371,9 @@ appsettings.*.local.json
 secrets.json
 .env
 .env.local
+
+# Generated publish and deployment artifacts
+PublishOutput*/
+Publish_*.zip
+Publish_iis_*.zip
+corehost_trace.txt
