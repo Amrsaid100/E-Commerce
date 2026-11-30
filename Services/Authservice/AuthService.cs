@@ -72,22 +72,28 @@ namespace E_Commerce.Services.Authservice
         // Verify OTP & generate Access + Refresh
         public async Task<AuthResponseDto?> VerifyOtpAsync(VerifyOtpDto dto)
         {
-            if (!otpStore.ContainsKey(dto.Email))
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Email) || string.IsNullOrWhiteSpace(dto.Otp))
+                return null;
+
+            var email = dto.Email.Trim().ToLowerInvariant();
+            dto.Email = email;
+
+            if (!otpStore.ContainsKey(email))
             {
-                _logger.LogWarning($"OTP not found for {dto.Email}");
+                _logger.LogWarning("OTP not found for {Email}", email);
                 return null;
             }
 
-            var (storedOtp, expiry) = otpStore[dto.Email];
+            var (storedOtp, expiry) = otpStore[email];
             if (storedOtp != dto.Otp || expiry < DateTime.UtcNow)
             {
-                _logger.LogWarning($"Invalid or expired OTP for {dto.Email}");
+                _logger.LogWarning("Invalid or expired OTP for {Email}", email);
                 return null;
             }
 
-            otpStore.Remove(dto.Email);
+            otpStore.Remove(email);
 
-            var user = await _uow.Users.GetByEmailAsync(dto.Email);
+            var user = await _uow.Users.GetByEmailAsync(email);
             if (user == null)
             {
                 user = new User
