@@ -377,3 +377,8 @@ PublishOutput*/
 Publish_*.zip
 Publish_iis_*.zip
 corehost_trace.txt
+
+# Generated frontend static output under wwwroot
+wwwroot/browser/
+wwwroot/3rdpartylicenses.txt
+wwwroot/prerendered-routes.json
