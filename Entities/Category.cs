@@ -27,5 +27,9 @@ namespace E_Commerce.Entities
         public string? AvailableSizes { get; set; } // مثال: "S,M,L,XL,XXL,XXXL"
 
         public virtual List<Product> Products { get; set; } = new List<Product>();
+
+        // Soft-delete fields
+        public bool IsDeleted { get; set; } = false;
+        public DateTime? DeletedAt { get; set; }
     }
 }

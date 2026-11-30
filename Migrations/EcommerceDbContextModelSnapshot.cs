@@ -91,9 +91,15 @@ namespace E_Commerce.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Description")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
 
                     b.Property<int?>("MaxSize")
                         .HasColumnType("int");
@@ -895,7 +901,7 @@ namespace E_Commerce.Migrations
                             SecondaryColor = "#FAFAFA",
                             ShopName = "FREE ONE",
                             TextColor = "#0B0B0B",
-                            UpdatedAt = new DateTime(2026, 5, 21, 5, 19, 32, 895, DateTimeKind.Utc).AddTicks(2144),
+                            UpdatedAt = new DateTime(2026, 11, 30, 11, 50, 6, 382, DateTimeKind.Utc).AddTicks(2847),
                             WhatsApp = "201011944466"
                         });
                 });

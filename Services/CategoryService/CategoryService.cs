@@ -140,37 +140,17 @@ namespace E_Commerce.Services.CategoryService
             if (category == null)
                 return false;
 
-            // Get all products in this category
+            category.IsDeleted = true;
+            category.DeletedAt = DateTime.UtcNow;
+
             var allProducts = await work.Products.GetAllAsync();
-            var productsInCategory = allProducts.Where(p => p.CategoryId == categoryId).ToList();
-
-            // Delete all products (and their variants/images will cascade)
-            foreach (var product in productsInCategory)
+            foreach (var product in allProducts.Where(p => p.CategoryId == categoryId))
             {
-                // Delete product variants first
-                var allVariants = await work.ProductVariants.GetAllAsync();
-                var productVariants = allVariants.Where(v => v.ProductId == product.Id).ToList();
-                foreach (var variant in productVariants)
-                {
-                    await work.ProductVariants.DeleteAsync(variant);
-                }
-
-                // Delete product images
-                var allImages = await work.ProductImages.GetAllAsync();
-                var productImages = allImages.Where(i => i.ProductId == product.Id).ToList();
-                foreach (var image in productImages)
-                {
-                    await work.ProductImages.DeleteAsync(image);
-                }
-
-                // Delete the product itself
-                await work.Products.DeleteAsync(product);
+                product.IsDeleted = true;
+                product.DeletedAt ??= DateTime.UtcNow;
             }
 
-            // Now delete the category
-            await work.Categories.DeleteAsync(category);
             await work.SaveChangesAsync();
-            
             return true;
         }
 
