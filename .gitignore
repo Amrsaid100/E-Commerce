@@ -382,3 +382,6 @@ corehost_trace.txt
 wwwroot/browser/
 wwwroot/3rdpartylicenses.txt
 wwwroot/prerendered-routes.json
+
+# Runtime uploaded files
+wwwroot/uploads/
