@@ -19,6 +19,8 @@ namespace E_Commerce.Repository
             return await context.Set<Cart>()
                                 .Include(c => c.Items)
                                     .ThenInclude(i => i.ProductVariant)
+                                        .ThenInclude(pv => pv!.Product)
+                                            .ThenInclude(p => p!.Images)
                                 .FirstOrDefaultAsync(c => c.UserId == userId);
         }
 

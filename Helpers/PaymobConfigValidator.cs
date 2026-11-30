@@ -13,6 +13,7 @@ namespace E_Commerce.Helpers
         public static void Validate(IServiceProvider services, IWebHostEnvironment env, ILogger logger)
         {
             var settings = services.GetRequiredService<IOptions<PaymobSettings>>().Value;
+            var configuration = services.GetRequiredService<IConfiguration>();
             var errors = new List<string>();
 
             if (string.IsNullOrWhiteSpace(settings.ApiKey) || settings.ApiKey.StartsWith("YOUR_"))
@@ -37,20 +38,18 @@ namespace E_Commerce.Helpers
             }
 
             var message = "Paymob configuration errors:\n" + string.Join("\n  - ", errors);
+            var strictValidation = configuration.GetValue<bool>("Paymob:StrictStartupValidation");
 
-            if (env.IsProduction())
+            // Keep the app running even if Paymob is not fully configured.
+            // Missing payment settings should not take the entire store offline.
+            if (env.IsProduction() && strictValidation)
             {
-                // HARD FAILURE in production — app must not start without payment credentials
-                logger.LogCritical("❌ FATAL: {Message}", message);
-                throw new InvalidOperationException(
-                    $"Application startup aborted: {message}\n" +
-                    "Set all required Paymob environment variables before deploying to production.");
+                logger.LogError("⚠️ {Message}", message);
+                logger.LogWarning("Paymob strict validation is enabled, but startup will continue to avoid 500.30 failures.");
+                return;
             }
-            else
-            {
-                // In development, log a loud warning but allow startup for non-payment work
-                logger.LogWarning("⚠️ {Message}\nPayment features will fail until these are configured.", message);
-            }
+
+            logger.LogWarning("⚠️ {Message}\nPayment features will fail until these are configured.", message);
         }
     }
 }

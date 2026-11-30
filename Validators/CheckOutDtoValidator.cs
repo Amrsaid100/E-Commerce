@@ -11,7 +11,7 @@ public class CheckOutDtoValidator : AbstractValidator<CheckOutDto>
 
         RuleFor(x => x.FullName)
             .NotEmpty().WithMessage("Full name is required")
-            .Length(5, 70).WithMessage("Full name must be between 5 and 70 characters");
+            .Length(3, 70).WithMessage("Full name must be between 3 and 70 characters");
 
         RuleFor(x => x.PhoneNumber)
             .NotEmpty().WithMessage("Phone number is required")
@@ -23,7 +23,8 @@ public class CheckOutDtoValidator : AbstractValidator<CheckOutDto>
 
         RuleFor(x => x.Building)
             .NotEmpty().WithMessage("Building number is required")
-            .Matches(@"^\d{1,5}$").WithMessage("Building number must be 1 to 5 digits");
+            .Matches(@"^[A-Za-z0-9\u0600-\u06FF][A-Za-z0-9\u0600-\u06FF\s\-\/]{0,29}$")
+            .WithMessage("Building can contain letters and numbers (max 30 characters)");
 
         RuleFor(x => x.Apartment)
             .NotEmpty().WithMessage("Apartment number is required")

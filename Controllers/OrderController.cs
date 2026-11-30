@@ -21,16 +21,14 @@ namespace E_Commerce.Controllers
     {
         private readonly IUnitOfWork _unitofwork;
         private readonly ICartService _cartService;
-        private readonly IPaymobPaymentService _paymentService;
         private readonly IEmailService _emailService;
         private readonly EcommerceDbContext _db;
         private readonly ILogger<OrderController> _logger;
 
-        public OrderController(IUnitOfWork unitofwork, ICartService cartService, IPaymobPaymentService paymentService, IEmailService emailService, EcommerceDbContext db, ILogger<OrderController> logger)
+        public OrderController(IUnitOfWork unitofwork, ICartService cartService, IEmailService emailService, EcommerceDbContext db, ILogger<OrderController> logger)
         {
             _unitofwork = unitofwork;
             _cartService = cartService;
-            _paymentService = paymentService;
             _emailService = emailService;
             _db = db;
             _logger = logger;
@@ -262,12 +260,19 @@ namespace E_Commerce.Controllers
                 }
                 else
                 {
+                    var paymentService = HttpContext.RequestServices.GetService<IPaymobPaymentService>();
+
+                    if (paymentService == null)
+                    {
+                        return BadRequest(new { message = "Online payment is currently unavailable." });
+                    }
+
                     // Paymob online payment
                     var idempotencyKey = Request.Headers.TryGetValue("Idempotency-Key", out var headerKey)
                         ? headerKey.ToString()
                         : null;
                     
-                    var session = await _paymentService.CreateSessionAsync(orderId, userId, idempotencyKey);
+                    var session = await paymentService.CreateSessionAsync(orderId, userId, idempotencyKey);
                     
                     return Ok(new
                     {

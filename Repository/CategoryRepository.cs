@@ -7,11 +7,8 @@ namespace E_Commerce.Repositories.CategoryRepository
 {
     public class CategoryRepo : GenericRepo<Category>, ICategoryRepo
     {
-        private readonly EcommerceDbContext context;
-
         public CategoryRepo(EcommerceDbContext context) : base(context)
         {
-            this.context = context;
         }
 
         public async Task<Category?> GetByNameAsync(string name)

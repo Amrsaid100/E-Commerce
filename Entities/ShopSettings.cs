@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace E_Commerce.Entities
 {
@@ -15,10 +16,10 @@ namespace E_Commerce.Entities
         [MaxLength(200)]
         public string ShopName { get; set; } = "FREE ONE";
 
-        [MaxLength(500)]
+        [Column(TypeName = "nvarchar(max)")]
         public string? LogoUrl { get; set; }
 
-        [MaxLength(500)]
+        [Column(TypeName = "nvarchar(max)")]
         public string? FaviconUrl { get; set; }
 
         // ── Theme Colors (hex #RRGGBB) ──
@@ -49,7 +50,7 @@ namespace E_Commerce.Entities
         public string HeaderVariant { get; set; } = "v1"; // "v1" or "v2"
 
         // ── Footer ──
-        [MaxLength(200)] 
+        [MaxLength(300)] 
 
         public string FooterTagline { get; set; } = "Your premium shopping destination";
 

@@ -10,6 +10,7 @@ namespace E_Commerce.Dtos.UserDto
         public string FullName { get; set; }
         [Required]
         public string PhoneNumber { get; set; }
+        public string? SecondaryPhoneNumber { get; set; }  // Optional - explicitly nullable
         [Required]
         public string Street { get; set; }
         [Required]

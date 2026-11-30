@@ -329,6 +329,46 @@ namespace E_Commerce.Migrations
                         });
                 });
 
+            modelBuilder.Entity("E_Commerce.Entities.MarketingPixel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CustomScript")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PixelId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Platform", "IsActive");
+
+                    b.ToTable("MarketingPixels");
+                });
+
             modelBuilder.Entity("E_Commerce.Entities.Order", b =>
                 {
                     b.Property<int>("Id")
@@ -593,10 +633,16 @@ namespace E_Commerce.Migrations
                     b.Property<int>("CategoryId")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("IsOnSale")
                         .HasColumnType("bit");
@@ -640,9 +686,14 @@ namespace E_Commerce.Migrations
                     b.Property<int>("ProductId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("VariantId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProductId");
+
+                    b.HasIndex("VariantId");
 
                     b.ToTable("ProductImages");
                 });
@@ -766,8 +817,7 @@ namespace E_Commerce.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("FaviconUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("FontFamily")
                         .IsRequired()
@@ -789,8 +839,7 @@ namespace E_Commerce.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("LogoUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PhoneDisplay")
                         .HasMaxLength(100)
@@ -846,7 +895,7 @@ namespace E_Commerce.Migrations
                             SecondaryColor = "#FAFAFA",
                             ShopName = "FREE ONE",
                             TextColor = "#0B0B0B",
-                            UpdatedAt = new DateTime(2026, 3, 1, 16, 2, 10, 17, DateTimeKind.Utc).AddTicks(9151),
+                            UpdatedAt = new DateTime(2026, 5, 21, 5, 19, 32, 895, DateTimeKind.Utc).AddTicks(2144),
                             WhatsApp = "201011944466"
                         });
                 });
@@ -1025,7 +1074,13 @@ namespace E_Commerce.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("E_Commerce.Entities.ProductVariant", "ProductVariant")
+                        .WithMany("Images")
+                        .HasForeignKey("VariantId");
+
                     b.Navigation("Product");
+
+                    b.Navigation("ProductVariant");
                 });
 
             modelBuilder.Entity("E_Commerce.Entities.ProductVariant", b =>
@@ -1064,6 +1119,11 @@ namespace E_Commerce.Migrations
                     b.Navigation("Images");
 
                     b.Navigation("Variants");
+                });
+
+            modelBuilder.Entity("E_Commerce.Entities.ProductVariant", b =>
+                {
+                    b.Navigation("Images");
                 });
 
             modelBuilder.Entity("E_Commerce.Entities.User", b =>

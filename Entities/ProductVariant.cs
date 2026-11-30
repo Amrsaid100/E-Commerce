@@ -23,5 +23,8 @@ namespace E_Commerce.Entities
         public string? Size { get; set; }
 
         public Product? Product { get; set; }
+
+        // Images for this specific variant
+        public ICollection<ProductImage>? Images { get; set; } = new List<ProductImage>();
     }
 }

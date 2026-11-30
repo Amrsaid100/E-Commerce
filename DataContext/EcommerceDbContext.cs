@@ -22,6 +22,7 @@ namespace E_Commerce.DataContext
         public DbSet<PaymentAttempt> PaymentAttempts { get; set; }
         public DbSet<PaymentAuditLog> PaymentAuditLogs { get; set; }
         public DbSet<ShopSettings> ShopSettings { get; set; }
+        public DbSet<MarketingPixel> MarketingPixels { get; set; }
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -46,9 +47,21 @@ namespace E_Commerce.DataContext
                 .Property(x => x.Price)
                 .HasPrecision(18, 2);
 
+            // Global query filter to hide soft-deleted products from normal queries
+            modelBuilder.Entity<Product>()
+                .HasQueryFilter(p => !p.IsDeleted);
+
             modelBuilder.Entity<ProductVariant>()
                 .Property(x => x.Price)
                 .HasPrecision(18, 2);
+
+            modelBuilder.Entity<MarketingPixel>()
+                .Property(x => x.Platform)
+                .HasConversion<string>()
+                .HasMaxLength(20);
+
+            modelBuilder.Entity<MarketingPixel>()
+                .HasIndex(x => new { x.Platform, x.IsActive });
 
             // Payment configuration - prevent cascade delete conflict
             modelBuilder.Entity<Payment>()

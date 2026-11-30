@@ -147,19 +147,28 @@ namespace E_Commerce.Services.CartService
                     decimal? salePrice = (isOnSale && product?.SalePrice > 0) ? product!.SalePrice : null;
                     decimal? originalPrice = isOnSale ? product?.Price : null;
 
+                    // Get first product image URL
+                    string? imageUrl = null;
+                    if (product != null && product.Images != null && product.Images.Any())
+                    {
+                        imageUrl = product.Images.FirstOrDefault()?.ImageUrl;
+                    }
+
                     // Always use the current effective price (catches products that went on sale after being added)
                     decimal effectivePrice = (isOnSale && salePrice.HasValue) ? salePrice.Value : item.UnitPrice;
 
                     var cdt = new CartItemDto()
                     {
                         ProductVariantId = item.ProductVariantId,
+                        ProductId = variant?.ProductId,
                         Quantity = item.Quantity,
                         ProductName = item.ProductName,
                         UnitPrice = effectivePrice,
                         AvailableStock = variant?.Quantity ?? 0,
                         IsOnSale = isOnSale,
                         SalePrice = salePrice,
-                        OriginalPrice = originalPrice
+                        OriginalPrice = originalPrice,
+                        ImageUrl = imageUrl // Add product image for cart display
                     };
                     totalPrice += effectivePrice * item.Quantity;
                     CartDtoList.Add(cdt);

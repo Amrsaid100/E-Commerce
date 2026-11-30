@@ -3,6 +3,7 @@ using E_Commerce.Dtos.ProductDtos;
 using E_Commerce.Services.FileStorage;
 using E_Commerce.Services.ProductService;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json;
 
@@ -14,16 +15,19 @@ namespace E_Commerce.Controllers
     {
         private readonly IProductService _prodService;
         private readonly IFileStorageService _fileStorage;
+        private readonly ILogger<ProductController> _logger;
 
-        public ProductController(IProductService prodService, IFileStorageService fileStorage)
+        public ProductController(IProductService prodService, IFileStorageService fileStorage, ILogger<ProductController> logger)
         {
             _prodService = prodService;
             _fileStorage = fileStorage;
+            _logger = logger;
         }
 
         // GET: /api/product?pageNumber=1&pageSize=12&categoryName=Men&search=shirt
         // Supports pagination, filtering by category, and search
         [HttpGet]
+        [ResponseCache(Duration = 300, Location = ResponseCacheLocation.Any)] // 5 minutes
         public async Task<IActionResult> GetProducts(
             [FromQuery] PaginationParams paginationParams,
             [FromQuery] string? categoryName,
@@ -54,6 +58,7 @@ namespace E_Commerce.Controllers
         // GET: /api/product/{id}
         // Get a single product by ID
         [HttpGet("{id:int}")]
+        [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)] // 1 hour
         public async Task<IActionResult> GetProductById(int id)
         {
             try
@@ -78,7 +83,8 @@ namespace E_Commerce.Controllers
         {
             try
             {
-                var items = await _prodService.GetAllProductsAsync();
+                // Admin view: include deleted products so audits can see removed items
+                var items = await _prodService.GetAllProductsAsync(includeDeleted: true);
                 return Ok(items);
             }
             catch (Exception ex)
@@ -136,6 +142,21 @@ namespace E_Commerce.Controllers
                     Images = new List<NewProductImageDto>()
                 };
 
+                List<string>? imageColors = null;
+                if (!string.IsNullOrWhiteSpace(productForm.ImageColorsJson))
+                {
+                    try
+                    {
+                        imageColors = JsonSerializer.Deserialize<List<string>>(
+                            productForm.ImageColorsJson,
+                            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    }
+                    catch
+                    {
+                        imageColors = null;
+                    }
+                }
+
                 // Build variants: use VariantsJson (all variants) if provided, else single variant fields
                 if (!string.IsNullOrWhiteSpace(productForm.VariantsJson))
                 {
@@ -154,7 +175,8 @@ namespace E_Commerce.Controllers
                                     Price = v.Price > 0 ? v.Price : productForm.Price,
                                     Quantity = v.Quantity > 0 ? v.Quantity : 10,
                                     Color = v.Color ?? "Default",
-                                    Size = v.Size ?? "One Size"
+                                    Size = v.Size ?? "One Size",
+                                    ImageIndices = v.ImageIndices ?? new List<int>()
                                 });
                             }
                         }
@@ -185,8 +207,10 @@ namespace E_Commerce.Controllers
                 }
 
                 // Save uploaded images as files on disk — store URL path, NOT base64
+                // All images are indexed; variants will reference them by index
                 if (productForm.Images != null && productForm.Images.Count > 0)
                 {
+                    var imageIndex = 0;
                     foreach (var file in productForm.Images)
                     {
                         try
@@ -198,6 +222,30 @@ namespace E_Commerce.Controllers
                         {
                             return BadRequest(new { message = $"Image error: {imgEx.Message}" });
                         }
+                        catch (Exception imgEx)
+                        {
+                            _logger.LogWarning(imgEx, "File-system image save failed for {FileName}. Falling back to data URL storage.", file?.FileName);
+                            try
+                            {
+                                if (file == null)
+                                    continue;
+
+                                var dataUrl = await ToDataUrlAsync(file);
+                                product.Images.Add(new NewProductImageDto { ImageData = dataUrl });
+                            }
+                            catch (Exception fallbackEx)
+                            {
+                                _logger.LogError(fallbackEx, "Fallback data URL conversion failed for {FileName}.", file?.FileName);
+                                return StatusCode(500, new
+                                {
+                                    message = "Image processing failed while creating product",
+                                    file = file?.FileName,
+                                    error = fallbackEx.Message
+                                });
+                            }
+                        }
+
+                        imageIndex++;
                     }
                 }
 
@@ -205,8 +253,19 @@ namespace E_Commerce.Controllers
                 
                 return CreatedAtAction(nameof(GetProductById), new { id = created.Id }, created);
             }
+            catch (ArgumentException ex)
+            {
+                _logger.LogWarning(ex, "Product creation validation failed.");
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (DbUpdateException ex)
+            {
+                _logger.LogError(ex, "Database error while creating product.");
+                return StatusCode(500, new { message = "Database error while creating product", error = ex.InnerException?.Message ?? ex.Message });
+            }
             catch (Exception ex)
             {
+                _logger.LogError(ex, "Unexpected error while creating product.");
                 return StatusCode(500, new { message = "Error creating product", error = ex.Message, innerError = ex.InnerException?.Message });
             }
         }
@@ -248,6 +307,39 @@ namespace E_Commerce.Controllers
             {
                 return StatusCode(500, new { message = "Error updating product", error = ex.Message, innerError = ex.InnerException?.Message });
             }
+        }
+
+        private static async Task<string> ToDataUrlAsync(IFormFile file)
+        {
+            await using var ms = new MemoryStream();
+            await file.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var base64 = Convert.ToBase64String(bytes);
+
+            var contentType = (file.ContentType ?? string.Empty)
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)[0]
+                .Trim()
+                .ToLowerInvariant();
+
+            if (string.IsNullOrWhiteSpace(contentType) || contentType == "application/octet-stream")
+            {
+                var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                contentType = ext switch
+                {
+                    ".png" => "image/png",
+                    ".jpg" => "image/jpeg",
+                    ".jpeg" => "image/jpeg",
+                    ".svg" => "image/svg+xml",
+                    ".webp" => "image/webp",
+                    ".jfif" => "image/jpeg",
+                    ".heic" => "image/heic",
+                    ".heif" => "image/heif",
+                    ".avif" => "image/avif",
+                    _ => "image/jpeg"
+                };
+            }
+
+            return $"data:{contentType};base64,{base64}";
         }
 
         [HttpDelete("{id:int}")]

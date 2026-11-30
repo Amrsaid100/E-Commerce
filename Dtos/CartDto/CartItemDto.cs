@@ -4,8 +4,8 @@ namespace E_Commerce.Dtos.CartDto
 {
     public class CartItemDto
     {
-        public int? ProductVariantId { get; set; } // اجعلها nullable
-        public int? ProductId { get; set; } // أضف ProductId
+        public int? ProductVariantId { get; set; }
+        public int? ProductId { get; set; }
         [Required]
         public string ProductName { get; set; }
         [Required]
@@ -24,5 +24,8 @@ namespace E_Commerce.Dtos.CartDto
         
         /// <summary>Available stock for this variant (returned by server only)</summary>
         public int? AvailableStock { get; set; }
+
+        /// <summary>Product image URL for cart display</summary>
+        public string? ImageUrl { get; set; }
     }
 }

@@ -7,10 +7,8 @@ namespace E_Commerce.Repository
 {
     public class ProductRepo : GenericRepo<Product>, IProductRepo
     {
-        private readonly EcommerceDbContext context;
         public ProductRepo(EcommerceDbContext context) : base(context)
         {
-            this.context = context;
         }
 
         // Override GetByIdAsync to include related data (Images, Variants, Category)
@@ -66,7 +64,7 @@ namespace E_Commerce.Repository
                 .AsNoTracking()
                 .AsSplitQuery()
                 .Include(p => p.Category)
-                .Include(p => p.Images.Where(i => i.ImageUrl == null || !i.ImageUrl.StartsWith("data:")))
+                .Include(p => p.Images)
                 .Include(p => p.Variants)
                 .ToListAsync();
         }
@@ -77,7 +75,7 @@ namespace E_Commerce.Repository
                 .AsNoTracking()
                 .AsSplitQuery()
                 .Include(p => p.Category)
-                .Include(p => p.Images.Where(i => i.ImageUrl == null || !i.ImageUrl.StartsWith("data:")))
+                .Include(p => p.Images)
                 .Include(p => p.Variants)
                 .OrderBy(p => p.Id)
                 .ToListAsync();
@@ -88,11 +86,14 @@ namespace E_Commerce.Repository
             string? categoryName = null,
             string? search = null)
         {
+            var pageNumber = paginationParams.PageNumber < 1 ? 1 : paginationParams.PageNumber;
+            var pageSize = paginationParams.PageSize < 1 ? 12 : paginationParams.PageSize;
+
             var query = context.Products
                 .AsNoTracking()
                 .AsSplitQuery()
                 .Include(p => p.Category)
-                .Include(p => p.Images.Where(i => i.ImageUrl == null || !i.ImageUrl.StartsWith("data:")))
+                .Include(p => p.Images)
                 .Include(p => p.Variants)
                 .AsQueryable();
 
@@ -100,7 +101,15 @@ namespace E_Commerce.Repository
             if (!string.IsNullOrWhiteSpace(categoryName))
             {
                 var normalized = categoryName.Trim().ToLower();
-                query = query.Where(p => p.Category != null && p.Category.Name.ToLower() == normalized);
+                var categoryId = await context.Categories
+                    .Where(c => c.Name != null && c.Name.ToLower() == normalized)
+                    .Select(c => c.Id)
+                    .FirstOrDefaultAsync();
+
+                if (categoryId == 0)
+                    return (new List<Product>(), 0);
+
+                query = query.Where(p => p.CategoryId == categoryId);
             }
 
             // Apply search filter if provided
@@ -108,8 +117,8 @@ namespace E_Commerce.Repository
             {
                 var searchLower = search.Trim().ToLower();
                 query = query.Where(p =>
-                    (p.Name != null && p.Name.ToLower().Contains(searchLower)) ||
-                    (p.Description != null && p.Description.ToLower().Contains(searchLower)));
+                    (p.Name ?? string.Empty).ToLower().Contains(searchLower) ||
+                    (p.Description ?? string.Empty).ToLower().Contains(searchLower));
             }
 
             // Get total count before pagination
@@ -118,8 +127,8 @@ namespace E_Commerce.Repository
             // Apply pagination
             var products = await query
                 .OrderBy(p => p.Id)
-                .Skip((paginationParams.PageNumber - 1) * paginationParams.PageSize)
-                .Take(paginationParams.PageSize)
+                .Skip((pageNumber - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync();
 
             return (products, totalCount);

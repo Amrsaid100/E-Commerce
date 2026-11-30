@@ -6,11 +6,8 @@ namespace E_Commerce.Repository
 {
     public class GovernorateRepo : GenericRepo<Governorate>, IGovernorateRepo
     {
-        private readonly EcommerceDbContext context;
-
         public GovernorateRepo(EcommerceDbContext context) : base(context)
         {
-            this.context = context;
         }
 
         public async Task<List<Governorate>> GetAllGovernoratesAsync()

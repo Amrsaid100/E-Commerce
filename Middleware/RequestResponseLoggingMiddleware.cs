@@ -23,7 +23,7 @@ namespace E_Commerce.Middleware
                 return;
             }
 
-            var requestBody = await ReadRequestBody(context.Request);
+            var requestBody = await ReadRequestBodySafely(context.Request);
             var originalBodyStream = context.Response.Body;
 
             using (var responseBody = new MemoryStream())
@@ -42,15 +42,32 @@ namespace E_Commerce.Middleware
             }
         }
 
-        private static async Task<string> ReadRequestBody(HttpRequest request)
+        private static async Task<string> ReadRequestBodySafely(HttpRequest request)
         {
-            request.EnableBuffering();
-
-            using (var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true))
+            try
             {
-                var body = await reader.ReadToEndAsync();
-                request.Body.Position = 0;
-                return body;
+                var contentType = request.ContentType ?? string.Empty;
+                if (contentType.Contains("multipart/form-data", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"[multipart/form-data body skipped, length={request.ContentLength ?? 0}]";
+                }
+
+                request.EnableBuffering();
+
+                using (var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true))
+                {
+                    var body = await reader.ReadToEndAsync();
+                    request.Body.Position = 0;
+                    return body;
+                }
+            }
+            catch
+            {
+                if (request.Body.CanSeek)
+                {
+                    request.Body.Position = 0;
+                }
+                return "[request body logging skipped due to read error]";
             }
         }
 

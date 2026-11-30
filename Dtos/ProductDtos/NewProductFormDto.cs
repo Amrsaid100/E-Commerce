@@ -26,6 +26,12 @@ namespace E_Commerce.Dtos.ProductDtos
         /// </summary>
         public string? VariantsJson { get; set; }
 
+        /// <summary>
+        /// Optional JSON array of image colors aligned with uploaded images order.
+        /// Example: ["Black", "Black", "Red"]
+        /// </summary>
+        public string? ImageColorsJson { get; set; }
+
         // Uploaded image files from form
         public List<IFormFile> Images { get; set; }
     }

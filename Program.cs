@@ -4,15 +4,20 @@ using E_Commerce.Middleware;
 using E_Commerce.Repositories.CategoryRepository;
 using E_Commerce.Repository;
 using E_Commerce.Services.Authservice;
+using E_Commerce.Dtos.Payment;
 using E_Commerce.Services.CartService;
 using E_Commerce.Services.CategoryService;
 using E_Commerce.Services.EmailService;
 using E_Commerce.Services.JwtServices;
 using E_Commerce.Services.PayMob;
+using E_Commerce.Entities;
 using E_Commerce.Services.FileStorage;
 using E_Commerce.Services.ProductService;
+using E_Commerce.Services.MarketingPixels;
 using E_Commerce.Services.ShopSettingsService;
 using E_Commerce.UnitOfWork;
+using E_Commerce.Mappings;
+using AutoMapper;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -20,8 +25,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Diagnostics.Metrics;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 namespace E_Commerce
 {
     public class Program
@@ -32,6 +39,7 @@ namespace E_Commerce
 
             // Controllers
             builder.Services.AddControllers().AddJsonOptions(options => {
+                options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
                 options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
             });
 
@@ -43,12 +51,22 @@ namespace E_Commerce
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddSwaggerGen();
 
+            // AutoMapper
+            builder.Services.AddAutoMapper(typeof(MarketingPixelProfile));
+
             // DbContext
             builder.Services.AddDbContext<EcommerceDbContext>(options =>
             {
                 options.UseSqlServer(
       builder.Configuration.GetConnectionString("EcommerceConnectionString"),
-      sqlOptions => sqlOptions.CommandTimeout(180) 
+      sqlOptions =>
+      {
+          sqlOptions.CommandTimeout(180);
+          sqlOptions.EnableRetryOnFailure(
+              maxRetryCount: 5,
+              maxRetryDelay: TimeSpan.FromSeconds(10),
+              errorNumbersToAdd: null);
+      }
   );
             });
 
@@ -73,20 +91,56 @@ namespace E_Commerce
             builder.Services.AddScoped<IProductService, ProdService>();
             builder.Services.AddScoped<ICartService, CartServices>();
             builder.Services.AddScoped<ICategoryService, CategoryService>();
+            builder.Services.AddScoped<IMarketingPixelRepo, MarketingPixelRepo>();
+            builder.Services.AddScoped<IMarketingPixelService, MarketingPixelService>();
 
             // Shop settings & file storage
             builder.Services.AddScoped<IShopSettingsService, ShopSettingsService>();
             builder.Services.AddScoped<IFileStorageService, LocalFileStorageService>();
 
+            // Response Caching and Compression for Performance
+            builder.Services.AddResponseCaching(options =>
+            {
+                options.MaximumBodySize = 1024 * 1024; // 1 MB
+                options.UseCaseSensitivePaths = false;
+            });
+
+            builder.Services.AddResponseCompression(options =>
+            {
+                options.Providers.Add<BrotliCompressionProvider>();
+                options.Providers.Add<GzipCompressionProvider>();
+                options.MimeTypes = new[]
+                {
+                    "application/json",
+                    "application/javascript",
+                    "text/javascript",
+                    "text/plain",
+                    "text/html",
+                    "text/css",
+                    "text/xml"
+                };
+            });
+
+            // In-memory cache for frequently accessed data
+            builder.Services.AddMemoryCache(options =>
+            {
+                options.CompactionPercentage = 0.25;
+                options.SizeLimit = 100 * 1024 * 1024; // 100 MB max cache size
+            });
+
+            var paymobEnabled = builder.Configuration.GetValue<bool>("Paymob:Enabled");
+
             // Paymob payment services
-            builder.Services.Configure<PaymobSettings>(builder.Configuration.GetSection("Paymob"));
-            builder.Services.AddHttpClient<IPaymobClient, PaymobClient>();
-            builder.Services.AddScoped<IPaymobPaymentService, PaymobPaymentService>();
-            builder.Services.AddHostedService<PaymentTimeoutService>();
+            // Always register a safe fallback so controllers never fail DI activation.
+            builder.Services.AddScoped<IPaymobPaymentService, global::E_Commerce.Services.PayMob.DisabledPaymobPaymentService>();
 
-            // Clear default inbound claim type map to prevent automatic claim renaming
-            System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
-
+            if (paymobEnabled)
+            {
+                builder.Services.Configure<PaymobSettings>(builder.Configuration.GetSection("Paymob"));
+                builder.Services.AddHttpClient<IPaymobClient, PaymobClient>();
+                builder.Services.AddScoped<IPaymobPaymentService, global::E_Commerce.Services.PayMob.PaymobPaymentService>();
+                builder.Services.AddHostedService<PaymentTimeoutService>();
+            }
             // JWT Authentication
             builder.Services
                 .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -185,22 +239,32 @@ namespace E_Commerce
 
             var app = builder.Build();
 
-            // Validate Paymob configuration — fails fast in Production if env vars are missing
-            PaymobConfigValidator.Validate(
-                app.Services,
-                app.Environment,
-                app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PaymobConfigValidator"));
-
-            // Ensure DB schema is up-to-date before seeding
-            using (var scope = app.Services.CreateScope())
+            // Validate Paymob configuration only when enabled
+            if (paymobEnabled)
             {
-                var db = scope.ServiceProvider.GetRequiredService<EcommerceDbContext>();
-                
-                if (app.Environment.IsDevelopment())
+                PaymobConfigValidator.Validate(
+                    app.Services,
+                    app.Environment,
+                    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PaymobConfigValidator"));
+            }
+            else
+            {
+                app.Services.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("PaymobConfigValidator")
+                    .LogWarning("Paymob integration is disabled (Paymob:Enabled=false).");
+            }
+
+            // IMPORTANT:
+            // Do not block application startup with database migration/seeding in production.
+            // On IIS/App Service, long SQL retries can trigger HTTP 500.30 before the app finishes booting.
+            // Run migrations manually during deployment instead.
+            if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:RunMigrationsOnStartup"))
+            {
+                using (var scope = app.Services.CreateScope())
                 {
+                    var db = scope.ServiceProvider.GetRequiredService<EcommerceDbContext>();
                     try
                     {
-                        // Dev only: make sure DB exists + migrations applied (Migrate is idempotent)
                         Console.WriteLine(" Ensuring database is migrated...");
                         db.Database.Migrate();
                         Console.WriteLine(" Database ready");
@@ -208,19 +272,22 @@ namespace E_Commerce
                     catch (Exception ex)
                     {
                         Console.WriteLine($" Migration failed: {ex.Message}");
-                        // لا ترمي Exception في Production
                     }
                 }
-            }
 
-            try
-            {
-                await DbSeeder.SeedOwnerAsync(app);
+                try
+                {
+                    await DbSeeder.SeedOwnerAsync(app);
+                }
+                catch (Exception ex)
+                {
+                    // Don't crash the whole app if DB is misconfigured/unavailable
+                    Console.WriteLine($"❌ Seeding owner failed: {ex.Message}");
+                }
             }
-            catch (Exception ex)
+            else
             {
-                // Don't crash the whole app if DB is misconfigured/unavailable
-                Console.WriteLine($"❌ Seeding owner failed: {ex.Message}");
+                Console.WriteLine(" Startup DB migration/seeding skipped. Run migrations manually during deployment.");
             }
 
             if (app.Environment.IsDevelopment())
@@ -231,7 +298,20 @@ namespace E_Commerce
 
             // Static files (wwwroot - add product form, etc.)
             app.UseDefaultFiles();
-            app.UseStaticFiles();
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = ctx =>
+                {
+                    // Cache static files for 30 days
+                    ctx.Context.Response.Headers.CacheControl = "public, max-age=2592000, immutable";
+                }
+            });
+
+            // Response Compression Middleware (must be early in pipeline)
+            app.UseResponseCompression();
+
+            // Response Caching Middleware
+            app.UseResponseCaching();
 
             // Middleware Pipeline
             app.UseMiddleware<RequestResponseLoggingMiddleware>();
@@ -248,7 +328,32 @@ namespace E_Commerce
             app.UseAuthorization();
 
             app.MapControllers();
-                app.Run("http://localhost:7116");
+            app.MapFallbackToFile("index.html");
+            app.Run();
         }
+    }
+}
+
+namespace E_Commerce.Services.PayMob
+{
+    public class DisabledPaymobPaymentService : IPaymobPaymentService
+    {
+        private static InvalidOperationException DisabledException()
+            => new("Paymob payment is disabled. Set Paymob:Enabled=true and configure Paymob settings to use online payment.");
+
+        public Task<PaymobSessionResponseDto> CreateSessionAsync(int orderId, int userId, string? idempotencyKey)
+            => throw DisabledException();
+
+        public Task<PaymentStatusDto> GetPaymentStatusAsync(int paymentId, int userId)
+            => throw DisabledException();
+
+        public Task ProcessWebhookAsync(PaymobTransactionObj transaction)
+            => throw DisabledException();
+
+        public Task<RefundResponseDto> RefundAsync(int paymentId, long? amountCents, string? reason)
+            => throw DisabledException();
+
+        public Task<PaymobSessionResponseDto> RetryPaymentAsync(int paymentId, int userId)
+            => throw DisabledException();
     }
 }

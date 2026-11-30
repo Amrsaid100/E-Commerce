@@ -19,6 +19,7 @@ namespace E_Commerce.Controllers
 
         // Get all categories
         [HttpGet]
+        [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)] // 1 hour
         public async Task<IActionResult> GetAll()
         {
             var categories = await categoryService.GetAllCategoriesAsync();
@@ -27,6 +28,7 @@ namespace E_Commerce.Controllers
 
         // Get category by ID
         [HttpGet("id/{id:int}")]
+        [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)] // 1 hour
         public async Task<IActionResult> GetById(int id)
         {
             var category = await categoryService.GetCategoryByIdAsync(id);
@@ -38,6 +40,7 @@ namespace E_Commerce.Controllers
 
         // Get category by Name
         [HttpGet("name/{categoryName}")]
+        [ResponseCache(Duration = 3600, Location = ResponseCacheLocation.Any)] // 1 hour
         public async Task<IActionResult> GetByName(string categoryName)
         {
             var category = await categoryService.GetCategoryByNameAsync(categoryName);
@@ -49,6 +52,7 @@ namespace E_Commerce.Controllers
 
         // Get category with products count (by Name)
         [HttpGet("name/{categoryName}/products/count")]
+        [ResponseCache(Duration = 1800, Location = ResponseCacheLocation.Any)] // 30 minutes
         public async Task<IActionResult> GetCategoryWithProductCount(string categoryName)
         {
             var result = await categoryService.GetCategoryWithProductCountAsync(categoryName);

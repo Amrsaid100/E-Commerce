@@ -11,7 +11,7 @@ namespace E_Commerce.Services.ProductService
         Task<ProductDto?> GetProductBySearchAsync(string search);
         Task<ProductDto?> GetProductByIdAsync(int productId);
         Task<List<ProductDto>> GetAllProductByCategoryNameAsync(string categoryName);
-        Task<List<ProductDto>> GetAllProductsAsync();
+        Task<List<ProductDto>> GetAllProductsAsync(bool includeDeleted = false);
         Task<PagedResult<ProductDto>> GetPagedProductsAsync(PaginationParams paginationParams, string? categoryName = null, string? search = null);
         Task<(int converted, int failed)> MigrateBase64ImagesToFilesAsync();
     }

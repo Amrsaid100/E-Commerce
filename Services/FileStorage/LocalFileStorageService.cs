@@ -15,12 +15,16 @@ namespace E_Commerce.Services.FileStorage
             "image/jpeg",
             "image/jpg",
             "image/svg+xml",
-            "image/webp"
+            "image/webp",
+            "image/jfif",
+            "image/heic",
+            "image/heif",
+            "image/avif"
         };
 
         private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".png", ".jpg", ".jpeg", ".svg", ".webp"
+            ".png", ".jpg", ".jpeg", ".svg", ".webp", ".jfif", ".heic", ".heif", ".avif"
         };
 
         private const long MaxFileSizeBytes = 5 * 1024 * 1024; // 5 MB
@@ -39,14 +43,38 @@ namespace E_Commerce.Services.FileStorage
             if (file.Length > MaxFileSizeBytes)
                 throw new ArgumentException($"File exceeds maximum allowed size of {MaxFileSizeBytes / (1024 * 1024)} MB.");
 
-            // Validate MIME type
-            if (!AllowedMimeTypes.Contains(file.ContentType))
-                throw new ArgumentException($"File type '{file.ContentType}' is not allowed. Allowed: png, jpg, jpeg, svg.");
+            var normalizedContentType = (file.ContentType ?? string.Empty)
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)[0]
+                .Trim()
+                .ToLowerInvariant();
 
-            // Validate extension
+            // Validate/normalize extension (mobile browsers sometimes send odd filenames)
             var ext = Path.GetExtension(file.FileName);
             if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
-                throw new ArgumentException($"File extension '{ext}' is not allowed.");
+            {
+                ext = normalizedContentType switch
+                {
+                    "image/png" => ".png",
+                    "image/jpeg" => ".jpg",
+                    "image/jpg" => ".jpg",
+                    "image/svg+xml" => ".svg",
+                    "image/webp" => ".webp",
+                    "image/jfif" => ".jfif",
+                    "image/heic" => ".heic",
+                    "image/heif" => ".heif",
+                    "image/avif" => ".avif",
+                    _ => string.Empty
+                };
+
+                if (string.IsNullOrWhiteSpace(ext))
+                    throw new ArgumentException($"File extension '{Path.GetExtension(file.FileName)}' is not allowed.");
+            }
+
+            // Validate MIME type after extension resolution. Some browsers may send empty/octet-stream.
+            var mimeAllowed = !string.IsNullOrWhiteSpace(normalizedContentType) && AllowedMimeTypes.Contains(normalizedContentType);
+            var genericMime = string.IsNullOrWhiteSpace(normalizedContentType) || normalizedContentType == "application/octet-stream";
+            if (!mimeAllowed && !genericMime)
+                throw new ArgumentException($"File type '{file.ContentType}' is not allowed. Allowed image types only.");
 
             // Build safe file name: sanitize and add unique suffix
             var safeName = SanitizeFileName(Path.GetFileNameWithoutExtension(file.FileName));

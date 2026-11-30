@@ -84,9 +84,28 @@ namespace E_Commerce.Services.ProductService
             await work.Products.AddAsync(product);
             await work.SaveChangesAsync();
 
-            // Now add variants separately using direct context access
+            // Prepare all images first (indexed from upload)
+            var allImages = new List<ProductImage>();
+            if (productDto.Images != null && productDto.Images.Any())
+            {
+                foreach (var img in productDto.Images)
+                {
+                    var normalizedImage = await NormalizeIncomingImageAsync(img.ImageData);
+                    if (string.IsNullOrWhiteSpace(normalizedImage))
+                        continue;
+                    allImages.Add(new ProductImage
+                    {
+                        ProductId = product.Id,
+                        ImageUrl = normalizedImage,
+                        VariantId = null // Will be set when assigning to variant
+                    });
+                }
+            }
+
+            // Now add variants separately and assign images based on ImageIndices
             if (productDto.Variants != null && productDto.Variants.Any())
             {
+                var variantIndex = 0;
                 foreach (var v in productDto.Variants)
                 {
                     var variant = new ProductVariant
@@ -98,27 +117,37 @@ namespace E_Commerce.Services.ProductService
                         Size = v.Size ?? "One Size"
                     };
                     await work.ProductVariants.AddAsync(variant);
+                    await work.SaveChangesAsync(); // Save to get variant ID
+
+                    // Assign images to this variant based on ImageIndices
+                    if (v.ImageIndices != null && v.ImageIndices.Any())
+                    {
+                        foreach (var imgIdx in v.ImageIndices)
+                        {
+                            if (imgIdx >= 0 && imgIdx < allImages.Count)
+                            {
+                                allImages[imgIdx].VariantId = variant.Id;
+                            }
+                        }
+                    }
+
+                    variantIndex++;
                 }
-                await work.SaveChangesAsync();
             }
 
-            // Add images separately
-            if (productDto.Images != null && productDto.Images.Any())
+            // Add all images to database
+            foreach (var img in allImages)
             {
-                foreach (var img in productDto.Images)
-                {
-                    var image = new ProductImage
-                    {
-                        ProductId = product.Id,
-                        ImageUrl = img.ImageData
-                    };
-                    await work.ProductImages.AddAsync(image);
-                }
-                await work.SaveChangesAsync();
+                await work.ProductImages.AddAsync(img);
             }
+            await work.SaveChangesAsync();
 
             // Reload product with all relationships
-            var savedProduct = await work.Products.GetByIdAsync(product.Id);
+            var savedProduct = await _context.Products
+                .Include(p => p.Category)
+                .Include(p => p.Variants)
+                .Include(p => p.Images)
+                .FirstOrDefaultAsync(p => p.Id == product.Id);
 
             return MapToDto(savedProduct!);
         }
@@ -136,13 +165,29 @@ namespace E_Commerce.Services.ProductService
             return products.Select(MapToDto).ToList();
         }
 
-        public async Task<List<ProductDto>> GetAllProductsAsync()
+        public async Task<List<ProductDto>> GetAllProductsAsync(bool includeDeleted = false)
         {
-            var products = await work.Products.GetAllWithIncludesAsync();
-            if (products == null || !products.Any())
+            if (!includeDeleted)
+            {
+                var products = await work.Products.GetAllWithIncludesAsync();
+                if (products == null || !products.Any())
+                    return new List<ProductDto>();
+
+                return products.Select(MapToDto).ToList();
+            }
+
+            // Admin requested including deleted products: bypass global filters
+            var productsWithDeleted = await _context.Products
+                .IgnoreQueryFilters()
+                .Include(p => p.Variants)
+                .Include(p => p.Images)
+                .Include(p => p.Category)
+                .ToListAsync();
+
+            if (productsWithDeleted == null || !productsWithDeleted.Any())
                 return new List<ProductDto>();
 
-            return products.Select(MapToDto).ToList();
+            return productsWithDeleted.Select(MapToDto).ToList();
         }
 
         public async Task<ProductDto?> GetProductBySearchAsync(string search)
@@ -168,11 +213,16 @@ namespace E_Commerce.Services.ProductService
 
         public async Task<bool> RemoveProductAsync(int productId)
         {
-            var product = await work.Products.GetByIdAsync(productId);
+            // Use the DbContext directly to ensure we get a tracked entity
+            var product = await _context.Products.FindAsync(productId);
             if (product == null)
                 return false;
 
-            await work.Products.DeleteAsync(product);
+            // Soft-delete: mark as deleted instead of hard removing so orders and history remain intact
+            product.IsDeleted = true;
+            product.DeletedAt = DateTime.UtcNow;
+
+            // Persist changes via UnitOfWork save (keeps behavior consistent)
             await work.SaveChangesAsync();
             return true;
         }
@@ -210,6 +260,7 @@ namespace E_Commerce.Services.ProductService
             }
 
             // Replace Variants - IMPORTANT: Clear and recreate to avoid adding duplicates
+            var createdVariants = new List<ProductVariant>();
             if (newProduct.Variants != null && newProduct.Variants.Any())
             {
                 // Remove existing variants from database to avoid duplicates
@@ -233,10 +284,11 @@ namespace E_Commerce.Services.ProductService
                         ProductId = product.Id,
                         Price = v.Price,
                         Quantity = v.Quantity, // This SETS the quantity to the new value
-                        Color = v.Color,
-                        Size = v.Size
+                        Color = v.Color ?? "Default",
+                        Size = v.Size ?? "One Size"
                     };
                     product.Variants.Add(newVariant);
+                    createdVariants.Add(newVariant);
                 }
             }
 
@@ -254,19 +306,32 @@ namespace E_Commerce.Services.ProductService
                     product.Images = new List<ProductImage>();
                 }
 
-                foreach (var img in newProduct.Images)
+                for (var imgIndex = 0; imgIndex < newProduct.Images.Count; imgIndex++)
                 {
-                    // If it's a base64 DataURL, save to disk and store URL path instead
-                    var imageUrl = img.ImageData;
-                    if (!string.IsNullOrEmpty(imageUrl) && imageUrl.StartsWith("data:"))
+                    var img = newProduct.Images[imgIndex];
+                    var imageUrl = await NormalizeIncomingImageAsync(img.ImageData);
+                    if (string.IsNullOrWhiteSpace(imageUrl))
+                        continue;
+
+                    ProductVariant? matchedVariant = null;
+                    if (newProduct.Variants != null && newProduct.Variants.Any() && createdVariants.Any())
                     {
-                        imageUrl = await SaveBase64ImageAsync(imageUrl);
+                        for (var variantIndex = 0; variantIndex < newProduct.Variants.Count && variantIndex < createdVariants.Count; variantIndex++)
+                        {
+                            var indices = newProduct.Variants[variantIndex].ImageIndices;
+                            if (indices != null && indices.Contains(imgIndex))
+                            {
+                                matchedVariant = createdVariants[variantIndex];
+                                break;
+                            }
+                        }
                     }
 
                     var newImage = new ProductImage
                     {
                         ProductId = product.Id,
-                        ImageUrl = imageUrl
+                        ImageUrl = imageUrl,
+                        ProductVariant = matchedVariant
                     };
                     product.Images.Add(newImage);
                 }
@@ -296,19 +361,30 @@ namespace E_Commerce.Services.ProductService
         // Mapping
         private ProductDto MapToDto(Product product)
         {
+            // Map variants WITH their associated images
             var variantDtos = product.Variants?.Select(v => new NewProductVariantDto
             {
                 Id = v.Id,
                 Price = v.Price,
                 Quantity = v.Quantity,
-                Color = v.Color,
-                Size = v.Size
+                Color = v.Color ?? "Default",
+                Size = v.Size ?? "One Size",
+                // Include images for this variant
+                Images = product.Images?
+                    .Where(img => img.VariantId == v.Id)
+                    .Select(img => new NewProductImageDto
+                {
+                    ImageUrl = NormalizeOutgoingImage(img.ImageUrl ?? string.Empty) ?? string.Empty
+                }).ToList() ?? new List<NewProductImageDto>()
             }).ToList() ?? new List<NewProductVariantDto>();
 
-            var imageDtos = product.Images?.Select(img => new NewProductImageDto
-            {
-                ImageData = img.ImageUrl
-            }).ToList() ?? new List<NewProductImageDto>();
+            // Default/product-level images (those without a variant)
+            var defaultImageDtos = product.Images?
+                .Where(img => img.VariantId == null)
+                .Select(img => new NewProductImageDto
+                {
+                    ImageUrl = NormalizeOutgoingImage(img.ImageUrl ?? string.Empty) ?? string.Empty
+                }).ToList() ?? new List<NewProductImageDto>();
 
             return new ProductDto
             {
@@ -319,8 +395,10 @@ namespace E_Commerce.Services.ProductService
                 Price = product.Price,
                 IsOnSale = product.IsOnSale,
                 SalePrice = product.SalePrice,
+                IsDeleted = product.IsDeleted,
+                DeletedAt = product.DeletedAt,
                 Variants = variantDtos,
-                Images = imageDtos
+                Images = defaultImageDtos
             };
         }
 
@@ -368,8 +446,22 @@ namespace E_Commerce.Services.ProductService
             if (commaIdx < 0) return dataUrl; // not valid DataURL, return as-is
 
             var meta = dataUrl[..commaIdx];          // e.g. "data:image/jpeg;base64"
-            var base64Data = dataUrl[(commaIdx + 1)..];
-            var bytes = Convert.FromBase64String(base64Data);
+            var base64Data = dataUrl[(commaIdx + 1)..].Trim();
+
+            // Handle malformed data URLs that actually contain a file path after base64,
+            // e.g. data:image/jpeg;base64,/uploads/products/file.png
+            if (IsUploadsPath(base64Data)) return EnsureLeadingSlashAndNormalizeUploads(base64Data);
+            if (base64Data.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return base64Data;
+
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(base64Data);
+            }
+            catch
+            {
+                return dataUrl;
+            }
 
             // Determine extension from MIME
             var ext = ".jpg";
@@ -387,6 +479,80 @@ namespace E_Commerce.Services.ProductService
             await File.WriteAllBytesAsync(filePath, bytes);
 
             return $"/uploads/products/{fileName}";
+        }
+
+        private async Task<string?> NormalizeIncomingImageAsync(string? rawImage)
+        {
+            if (string.IsNullOrWhiteSpace(rawImage))
+                return null;
+
+            var value = rawImage.Trim();
+
+            if (value.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                return value;
+
+            if (value.StartsWith('/'))
+                return value;
+
+            if (value.StartsWith("uploads/", StringComparison.OrdinalIgnoreCase))
+                return $"/{value}";
+
+            if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    return await SaveBase64ImageAsync(value);
+                }
+                catch
+                {
+                    return value;
+                }
+            }
+
+            return value;
+        }
+
+        private static string? NormalizeOutgoingImage(string? rawImage)
+        {
+            if (string.IsNullOrWhiteSpace(rawImage))
+                return rawImage;
+
+            var value = rawImage.Trim();
+
+            if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                const string base64Marker = "base64,";
+                var markerIndex = value.IndexOf(base64Marker, StringComparison.OrdinalIgnoreCase);
+                if (markerIndex >= 0)
+                {
+                    var payload = value[(markerIndex + base64Marker.Length)..].Trim();
+                    if (IsUploadsPath(payload)) return EnsureLeadingSlashAndNormalizeUploads(payload);
+                    if (payload.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return payload;
+                }
+            }
+
+            if (value.StartsWith("uploads/", StringComparison.OrdinalIgnoreCase))
+                return $"/{value}";
+
+            return value;
+        }
+
+        private static bool IsUploadsPath(string input)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return false;
+            var normalized = input.Trim().Replace('\\', '/').TrimStart('/');
+            return normalized.StartsWith("uploads/", StringComparison.OrdinalIgnoreCase)
+                   || normalized.StartsWith("wwwroot/uploads/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string EnsureLeadingSlashAndNormalizeUploads(string input)
+        {
+            var normalized = input.Trim().Replace('\\', '/').TrimStart('/');
+            if (normalized.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = normalized["wwwroot/".Length..];
+            }
+            return $"/{normalized}";
         }
     }
 }
