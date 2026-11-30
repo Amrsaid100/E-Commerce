@@ -2,12 +2,14 @@ using E_Commerce.DataContext;
 using E_Commerce.Dtos.Settings;
 using E_Commerce.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Hosting;
 
 namespace E_Commerce.Services.ShopSettingsService
 {
     public class ShopSettingsService : IShopSettingsService
     {
         private readonly EcommerceDbContext _db;
+        private readonly IWebHostEnvironment? _environment;
 
         // Whitelisted fonts
         private static readonly HashSet<string> AllowedFonts = new(StringComparer.OrdinalIgnoreCase)
@@ -26,9 +28,10 @@ namespace E_Commerce.Services.ShopSettingsService
             "v1", "v2"
         };
 
-        public ShopSettingsService(EcommerceDbContext db)
+        public ShopSettingsService(EcommerceDbContext db, IWebHostEnvironment? environment = null)
         {
             _db = db;
+            _environment = environment;
         }
 
         public async Task<ShopSettingsDto> GetSettingsAsync()
@@ -127,13 +130,13 @@ namespace E_Commerce.Services.ShopSettingsService
             return entity;
         }
 
-        private static ShopSettingsDto MapToDto(ShopSettings entity)
+        private ShopSettingsDto MapToDto(ShopSettings entity)
         {
             return new ShopSettingsDto
             {
                 ShopName = entity.ShopName,
-                LogoUrl = entity.LogoUrl,
-                FaviconUrl = entity.FaviconUrl,
+                LogoUrl = ResolveBrandingUrl(entity.LogoUrl),
+                FaviconUrl = ResolveBrandingUrl(entity.FaviconUrl),
                 PrimaryColor = entity.PrimaryColor,
                 SecondaryColor = entity.SecondaryColor,
                 AccentColor = entity.AccentColor,
@@ -151,6 +154,18 @@ namespace E_Commerce.Services.ShopSettingsService
                 ContactEmail = entity.ContactEmail,
                 UpdatedAt = entity.UpdatedAt
             };
+        }
+
+        private string? ResolveBrandingUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return url;
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return url;
+            if (_environment == null) return url;
+
+            var relativePath = url.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+            var physicalPath = Path.Combine(_environment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), relativePath);
+            return File.Exists(physicalPath) ? url : null;
         }
     }
 }
