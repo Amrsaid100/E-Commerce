@@ -27,7 +27,7 @@ namespace E_Commerce.Services.FileStorage
             ".png", ".jpg", ".jpeg", ".svg", ".webp", ".jfif", ".heic", ".heif", ".avif"
         };
 
-        private const long MaxFileSizeBytes = 5 * 1024 * 1024; // 5 MB
+        private const long MaxFileSizeBytes = 2 * 1024 * 1024; // 2 MB
 
         public LocalFileStorageService(IWebHostEnvironment env, ILogger<LocalFileStorageService> logger)
         {
@@ -50,7 +50,10 @@ namespace E_Commerce.Services.FileStorage
 
             // Validate/normalize extension (mobile browsers sometimes send odd filenames)
             var ext = Path.GetExtension(file.FileName);
-            if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
+            if (!string.IsNullOrWhiteSpace(ext) && !AllowedExtensions.Contains(ext))
+                throw new ArgumentException($"File extension '{ext}' is not allowed.");
+
+            if (string.IsNullOrWhiteSpace(ext))
             {
                 ext = normalizedContentType switch
                 {
